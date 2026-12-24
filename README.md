@@ -8,8 +8,7 @@ This custom integration adds availability sensors for a single PubliBike station
 
 - Interactive setup flow:
   - Type part of the station name, city, or address to search.
-  - Search includes stations from both the new Velospot response and legacy PubliBike stations.
-  - Legacy PubliBike stations are shown with a `(legacy)` suffix in the selection list.
+  - Search includes all stations from the unified PubliBike response.
   - If multiple stations match (e.g., “Bahnhof”), pick the right one from a dropdown.
 - Sensors provided:
   - Bikes available
@@ -55,14 +54,9 @@ Tip: You can later change the station via the integration’s “Configure” op
 ## Configuration and data sources
 
 - API:
-  - GET https://rest.publibike.ch/v1/public/all/stations
+  - GET https://analytics.publibike.ch/gbfs-stationen-alle.php?lang=en
   - Used during setup, options, and polling. Polling reads the selected station from this shared response every 5 minutes. Requests made within 30 seconds share one response.
-  - Station search includes:
-    - `velospot.responseData` (new)
-    - `publibike.stations` (legacy, labeled `(legacy)` in search results)
-  - Background on this transition: [Net Harmonization](https://www.publibike.ch/en/net-harmonization)
-
-Velospot's `detailsRoute` is a web page, not a JSON API. Counts come from the all-stations response; legacy PubliBike e-bikes are counted from vehicle type information.
+  - Existing configurations whose station IDs changed are matched by their saved exact station name.
 
 ## Entities created
 
@@ -153,7 +147,7 @@ Then restart Home Assistant and check your logs.
 ## Privacy
 
 This integration calls the public PubliBike API:
-- https://rest.publibike.ch
+- https://analytics.publibike.ch
 - No credentials or personal information are sent.
 - Only the selected station ID is used during polling.
 

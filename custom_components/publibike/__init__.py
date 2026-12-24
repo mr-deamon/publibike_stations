@@ -19,11 +19,8 @@ from .const import (
     CONF_STATION_CITY,
     CONF_STATION_ID,
     CONF_STATION_NAME,
-    CONF_STATION_SOURCE,
     DEFAULT_UPDATE_INTERVAL_SECONDS,
     DOMAIN,
-    STATION_SOURCE_PUBLIBIKE,
-    STATION_SOURCE_VELOSPOT,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,12 +42,10 @@ class PublibikeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         station_id: str,
         station_name: str,
         station_city: str,
-        station_source: str,
     ) -> None:
         self._station_id = station_id
         self.station_name = station_name
         self.station_city = station_city
-        self.station_source = station_source
         super().__init__(
             hass,
             _LOGGER,
@@ -64,61 +59,47 @@ class PublibikeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (asyncio.TimeoutError, ClientError) as err:
             raise UpdateFailed(f"Error communicating with PubliBike API: {err}") from err
 
-        station: dict[str, Any] | None = None
-        if self.station_source == STATION_SOURCE_VELOSPOT:
-            for item in (payload.get("velospot") or {}).get("responseData") or []:
-                if str(item.get("station_id") or "").strip() == self._station_id:
-                    station = item
-                    break
-        else:
-            for item in (payload.get("publibike") or {}).get("stations") or []:
-                if str(item.get("id") or "").strip() == self._station_id:
-                    station = item
-                    break
+        stations = payload.get("stationen") or []
+        station = next(
+            (
+                item
+                for item in stations
+                if str(item.get("id") or "").strip() == self._station_id
+            ),
+            None,
+        )
+        if station is None:
+            name_matches = [
+                item
+                for item in stations
+                if (item.get("name") or "").strip() == self.station_name.strip()
+            ]
+            if len(name_matches) == 1:
+                station = name_matches[0]
+                self._station_id = str(station.get("id") or self._station_id)
 
         if station is None:
-            raise UpdateFailed(f"Station not found in API response: {self.station_source}:{self._station_id}")
+            raise UpdateFailed(f"Station not found in API response: {self._station_id}")
 
-        if self.station_source == STATION_SOURCE_VELOSPOT:
-            bikes = _to_int(station.get("totalNonElectricalBike"))
-            ebikes = _to_int(station.get("totalElectricalBike"))
-            total_bikes = _to_int(station.get("totalBike"))
-            state_name = "Active" if total_bikes > 0 else "Empty"
-            normalized_station = {
-                "id": self._station_id,
-                "name": station.get("station_name") or self.station_name,
-                "city": self.station_city,
-                "address": station.get("station_address"),
-                "zip": None,
-                "latitude": station.get("lat"),
-                "longitude": station.get("lng"),
-                "capacity": None,
-                "state": state_name,
-            }
+        bikes = _to_int(station.get("fahrzeuge_velo"))
+        ebikes = _to_int(station.get("fahrzeuge_ebike"))
+        if not station.get("aktiv"):
+            state_name = "Inactive"
+        elif _to_int(station.get("verfuegbar")) > 0:
+            state_name = "Active"
         else:
-            vehicles = station.get("vehicles", []) or []
-
-            def is_ebike(vehicle: dict[str, Any]) -> bool:
-                type_data = vehicle.get("type") or {}
-                name = str(type_data.get("name") or "").strip().lower()
-                type_id = type_data.get("id")
-                return type_id == 2 or "e-bike" in name or name == "ebike" or name == "e_bike"
-
-            ebikes = sum(1 for vehicle in vehicles if is_ebike(vehicle))
-            bikes = len(vehicles) - ebikes
-
-            state_name = ((station.get("state") or {}).get("name") or "").strip() or "Unknown"
-            normalized_station = {
-                "id": station.get("id") or self._station_id,
-                "name": station.get("name") or self.station_name,
-                "city": station.get("city") or self.station_city,
-                "address": station.get("address"),
-                "zip": station.get("zip"),
-                "latitude": station.get("latitude"),
-                "longitude": station.get("longitude"),
-                "capacity": station.get("capacity"),
-                "state": state_name,
-            }
+            state_name = "Active (empty)"
+        normalized_station = {
+            "id": station.get("id") or self._station_id,
+            "name": station.get("name") or self.station_name,
+            "city": station.get("ort") or self.station_city,
+            "address": station.get("adresse"),
+            "zip": station.get("plz"),
+            "latitude": station.get("lat"),
+            "longitude": station.get("lon"),
+            "capacity": None,
+            "state": state_name,
+        }
 
         normalized = {
             "raw": station,
@@ -136,9 +117,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     station_id = str(entry_data[CONF_STATION_ID])
     station_name = entry_data.get(CONF_STATION_NAME, station_id)
     station_city = entry_data.get(CONF_STATION_CITY, "")
-    station_source = entry_data.get(CONF_STATION_SOURCE, STATION_SOURCE_PUBLIBIKE)
 
-    coordinator = PublibikeCoordinator(hass, station_id, station_name, station_city, station_source)
+    coordinator = PublibikeCoordinator(hass, station_id, station_name, station_city)
     await coordinator.async_config_entry_first_refresh()
 
     hass.data.setdefault(DOMAIN, {})

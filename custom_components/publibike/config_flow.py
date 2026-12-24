@@ -14,20 +14,15 @@ from .const import (
     CONF_STATION_DETAILS_URL,
     CONF_STATION_ID,
     CONF_STATION_NAME,
-    CONF_STATION_SOURCE,
     DOMAIN,
-    STATION_SOURCE_PUBLIBIKE,
-    STATION_SOURCE_VELOSPOT,
 )
 
 
 async def _fetch_all_stations(hass: HomeAssistant) -> List[Dict[str, Any]]:
     payload = await async_get_station_payload(hass)
-    legacy = (payload.get("publibike") or {}).get("stations") or []
-    velospot = (payload.get("velospot") or {}).get("responseData") or []
 
     stations: List[Dict[str, Any]] = []
-    for item in legacy:
+    for item in payload.get("stationen") or []:
         station_id = str(item.get("id") or "").strip()
         if not station_id:
             continue
@@ -35,36 +30,13 @@ async def _fetch_all_stations(hass: HomeAssistant) -> List[Dict[str, Any]]:
             {
                 "id": station_id,
                 "name": (item.get("name") or "").strip() or station_id,
-                "address": (item.get("address") or "").strip(),
-                "city": (item.get("city") or "").strip(),
-                "source": STATION_SOURCE_PUBLIBIKE,
+                "address": (item.get("adresse") or "").strip(),
+                "city": (item.get("ort") or "").strip(),
                 "details_url": None,
             }
         )
 
-    for item in velospot:
-        station_id = str(item.get("station_id") or "").strip()
-        if not station_id:
-            continue
-        stations.append(
-            {
-                "id": station_id,
-                "name": (item.get("station_name") or "").strip() or station_id,
-                "address": (item.get("station_address") or "").strip(),
-                "city": "",
-                "source": STATION_SOURCE_VELOSPOT,
-                "details_url": (item.get("detailsRoute") or "").strip() or None,
-            }
-        )
-
     return stations
-
-
-def _display_name(station: Dict[str, Any]) -> str:
-    name = (station.get("name") or "").strip() or str(station.get("id") or "")
-    if station.get("source") == STATION_SOURCE_PUBLIBIKE:
-        return f"{name} (legacy)"
-    return name
 
 
 def _entry_title(station: Dict[str, Any]) -> str:
@@ -76,15 +48,19 @@ def _entry_title(station: Dict[str, Any]) -> str:
 
 
 def _station_is_configured(
-    hass: HomeAssistant, unique_id: str, exclude_entry_id: str | None = None
+    hass: HomeAssistant,
+    station: Dict[str, Any],
+    exclude_entry_id: str | None = None,
 ) -> bool:
+    station_id = str(station["id"])
+    station_name = (station.get("name") or "").strip()
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.entry_id == exclude_entry_id:
             continue
         entry_data = {**entry.data, **entry.options}
-        station_source = entry_data.get(CONF_STATION_SOURCE, STATION_SOURCE_PUBLIBIKE)
-        station_id = str(entry_data.get(CONF_STATION_ID, ""))
-        if f"{station_source}:{station_id}" == unique_id:
+        if str(entry_data.get(CONF_STATION_ID, "")) == station_id:
+            return True
+        if station_name and (entry_data.get(CONF_STATION_NAME) or "").strip() == station_name:
             return True
     return False
 
@@ -136,8 +112,7 @@ class PublibikeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "no_stations_found"
                 elif len(matches) == 1:
                     station = matches[0]
-                    unique_id = f'{station.get("source") or STATION_SOURCE_PUBLIBIKE}:{station["id"]}'
-                    if _station_is_configured(self.hass, unique_id):
+                    if _station_is_configured(self.hass, station):
                         return self.async_abort(reason="already_configured")
                     title = _entry_title(station)
                     return self.async_create_entry(
@@ -146,7 +121,6 @@ class PublibikeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             CONF_STATION_ID: station["id"],
                             CONF_STATION_NAME: station.get("name") or str(station["id"]),
                             CONF_STATION_CITY: station.get("city") or "",
-                            CONF_STATION_SOURCE: station.get("source") or STATION_SOURCE_PUBLIBIKE,
                             CONF_STATION_DETAILS_URL: station.get("details_url"),
                         },
                     )
@@ -175,10 +149,10 @@ class PublibikeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         options_map: Dict[str, str] = {}
         for s in self._matches:
             sid = str(s.get("id"))
-            source = str(s.get("source") or STATION_SOURCE_PUBLIBIKE)
             city = (s.get("city") or "").strip()
-            label = f'{_display_name(s)} — {city} (#{sid})' if city else f'{_display_name(s)} (#{sid})'
-            options_map[label] = f"{source}:{sid}"
+            name = (s.get("name") or "").strip() or sid
+            label = f"{name} — {city} (#{sid})" if city else f"{name} (#{sid})"
+            options_map[label] = sid
 
         if user_input is not None:
             chosen_label = user_input["station_id"]
@@ -187,15 +161,14 @@ class PublibikeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 (
                     s
                     for s in self._matches
-                    if f'{s.get("source") or STATION_SOURCE_PUBLIBIKE}:{str(s.get("id"))}' == chosen_key
+                    if str(s.get("id")) == chosen_key
                 ),
                 None,
             )
             if station is None:
                 # go back to search if something went wrong
                 return await self.async_step_user()
-            unique_id = f'{station.get("source") or STATION_SOURCE_PUBLIBIKE}:{station["id"]}'
-            if _station_is_configured(self.hass, unique_id):
+            if _station_is_configured(self.hass, station):
                 return self.async_abort(reason="already_configured")
             title = _entry_title(station)
             return self.async_create_entry(
@@ -204,7 +177,6 @@ class PublibikeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_STATION_ID: station["id"],
                     CONF_STATION_NAME: station.get("name") or str(station["id"]),
                     CONF_STATION_CITY: station.get("city") or "",
-                    CONF_STATION_SOURCE: station.get("source") or STATION_SOURCE_PUBLIBIKE,
                     CONF_STATION_DETAILS_URL: station.get("details_url"),
                 },
             )
@@ -259,10 +231,10 @@ class PublibikeOptionsFlowHandler(config_entries.OptionsFlowWithReload):
         options_map: Dict[str, str] = {}
         for s in self._matches:
             sid = str(s.get("id"))
-            source = str(s.get("source") or STATION_SOURCE_PUBLIBIKE)
             city = (s.get("city") or "").strip()
-            label = f'{_display_name(s)} — {city} (#{sid})' if city else f'{_display_name(s)} (#{sid})'
-            options_map[label] = f"{source}:{sid}"
+            name = (s.get("name") or "").strip() or sid
+            label = f"{name} — {city} (#{sid})" if city else f"{name} (#{sid})"
+            options_map[label] = sid
 
         if user_input is not None:
             label = user_input["station_id"]
@@ -271,7 +243,7 @@ class PublibikeOptionsFlowHandler(config_entries.OptionsFlowWithReload):
                 (
                     s
                     for s in self._matches
-                    if f'{s.get("source") or STATION_SOURCE_PUBLIBIKE}:{str(s.get("id"))}' == station_key
+                    if str(s.get("id")) == station_key
                 ),
                 None,
             )
@@ -287,10 +259,8 @@ class PublibikeOptionsFlowHandler(config_entries.OptionsFlowWithReload):
         return self.async_show_form(step_id="pick", data_schema=schema)
 
     async def _finish_with_station(self, station: Dict[str, Any]) -> FlowResult:
-        source = station.get("source") or STATION_SOURCE_PUBLIBIKE
         station_id = str(station["id"])
-        unique_id = f"{source}:{station_id}"
-        if _station_is_configured(self.hass, unique_id, self.config_entry.entry_id):
+        if _station_is_configured(self.hass, station, self.config_entry.entry_id):
             return self.async_abort(reason="already_configured")
 
         self.hass.config_entries.async_update_entry(
@@ -300,7 +270,6 @@ class PublibikeOptionsFlowHandler(config_entries.OptionsFlowWithReload):
             CONF_STATION_ID: station_id,
             CONF_STATION_NAME: station.get("name") or str(station["id"]),
             CONF_STATION_CITY: station.get("city") or "",
-            CONF_STATION_SOURCE: source,
             CONF_STATION_DETAILS_URL: station.get("details_url"),
         }
         return self.async_create_entry(title="", data=data)

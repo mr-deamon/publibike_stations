@@ -16,9 +16,7 @@ from .const import (
     CONF_STATION_DETAILS_URL,
     CONF_STATION_ID,
     CONF_STATION_NAME,
-    CONF_STATION_SOURCE,
     DOMAIN,
-    STATION_SOURCE_PUBLIBIKE,
 )
 
 
@@ -29,12 +27,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     station_id = str(entry_data[CONF_STATION_ID])
     station_name = entry_data.get(CONF_STATION_NAME, station_id)
     station_city = entry_data.get(CONF_STATION_CITY, "")
-    station_source = entry_data.get(CONF_STATION_SOURCE, STATION_SOURCE_PUBLIBIKE)
     station_details_url = entry_data.get(CONF_STATION_DETAILS_URL)
 
     configuration_url = station_details_url
-    if not configuration_url and station_source == STATION_SOURCE_PUBLIBIKE:
-        configuration_url = f"https://rest.publibike.ch/v1/public/stations/{station_id}"
 
     device_info = DeviceInfo(
         identifiers={(DOMAIN, f"station_{station_id}")},
@@ -42,8 +37,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             f"{station_name} ({station_city})"
             if station_city
             else station_name
-        )
-        + (" (legacy)" if station_source == STATION_SOURCE_PUBLIBIKE else ""),
+        ),
         manufacturer="PubliBike",
         model="Station",
         configuration_url=configuration_url,
